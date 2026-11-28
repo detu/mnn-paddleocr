@@ -20,6 +20,13 @@ and the same pre/post-processing settings if you need more speed.
 Medium is markedly heavier on CPU; prefer a GPU backend, or run the detector
 with `--limit-type max --limit-side 960` on large photos.
 
+Optional orientation classifiers (same as the PaddleOCR 3.x OCR pipeline):
+
+| Model | Purpose |
+|---|---|
+| `PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx` | whole image is rotated 0 / 90 / 180 / 270° → turn it upright before detection |
+| `PaddlePaddle/PP-LCNet_x1_0_textline_ori_onnx` | a text line is upside down (180°) → flip the crop before recognition |
+
 Each repo holds `inference.onnx` and `inference.yml` (pre/post-processing
 config; the recognizer's character dictionary is inside the rec `inference.yml`).
 
@@ -30,9 +37,10 @@ include/ppocr/      public headers
 src/mnn_runner.cpp       MNN Interpreter/Session wrapper (dynamic shapes, backend select)
 src/text_detector.cpp    DetResizeForTest + NormalizeImage + DBPostProcess
 src/text_recognizer.cpp  RecResizeImg + CTCLabelDecode + YAML dictionary reader
-src/ocr_pipeline.cpp     det -> rotate-crop -> rec, JSON / visualization helpers
+src/orientation.cpp      doc (0/90/180/270) and text-line (0/180) classifiers
+src/ocr_pipeline.cpp     [doc ori] -> det -> rotate-crop -> [line ori] -> rec, JSON / visualization helpers
 apps/ppocr_cli.cpp       command-line demo
-examples/                ocr_image.cpp + sample.png + run_example.sh
+examples/                ocr_image.cpp, sample images, run_example.sh
 tests/                   model-free unit tests of the pre/post-processing
 scripts/                 download / convert / dictionary export
 third_party/MNN          MNN submodule
@@ -87,12 +95,15 @@ scripts/download_models.sh medium models      # medium (default) | small | tiny 
 scripts/convert_to_mnn.sh  medium models      # add --fp16 to store weights as fp16
 ```
 
-This produces
+Both scripts also fetch and convert the two orientation classifiers
+(`ORI=0 scripts/download_models.sh` skips them). This produces
 
 ```
 models/PP-OCRv6_medium_det/inference.mnn
 models/PP-OCRv6_medium_rec/inference.mnn
 models/PP-OCRv6_medium_rec/dict.txt           # if PyYAML is installed
+models/PP-LCNet_x1_0_doc_ori/inference.mnn
+models/PP-LCNet_x1_0_textline_ori/inference.mnn
 ```
 
 `--dict` accepts either `dict.txt` or the rec `inference.yml` directly — the
@@ -117,7 +128,10 @@ or, once the models are converted:
 ```
 
 It prints each line in reading order (top-left corner, score, text) and writes
-`ocr_result.jpg` (boxes drawn) and `ocr_result.json`.
+`ocr_result.jpg` (boxes drawn) and `ocr_result.json`. The orientation
+classifiers are used automatically when their `.mnn` files exist; try
+`examples/sample_rotated.png` (the sample turned 90° clockwise) to see the
+page-orientation step at work.
 
 ## Run (CLI)
 
@@ -126,6 +140,8 @@ It prints each line in reading order (top-left corner, score, text) and writes
   --det  models/PP-OCRv6_medium_det/inference.mnn \
   --rec  models/PP-OCRv6_medium_rec/inference.mnn \
   --dict models/PP-OCRv6_medium_rec/inference.yml \
+  --doc-ori      models/PP-LCNet_x1_0_doc_ori/inference.mnn \
+  --textline-ori models/PP-LCNet_x1_0_textline_ori/inference.mnn \
   --image demo.jpg --json out.json --vis out.jpg \
   --backend vulkan --repeat 10
 ```
@@ -143,6 +159,9 @@ Useful options (`--help` for all):
 | `--cache` | – | GPU kernel-tuning cache file (OpenCL/Vulkan) |
 | `--limit-type` / `--limit-side` / `--max-side` | `min` / 64 / 4000 | detector input resize (PaddleOCR 3.x pipeline defaults). Use `max` / 960 for faster CPU runs on large photos |
 | `--det-thresh` / `--box-thresh` / `--unclip` | 0.2 / 0.45 / 1.4 | DB post-process (from the PP-OCRv6 det `inference.yml`) |
+| `--doc-ori` | – | enable whole-image 0/90/180/270° correction |
+| `--textline-ori` | – | enable per-line 180° correction |
+| `--textline-thresh` | 0.0 | flip a line only if P(180°) ≥ this (PaddleX flips on argmax) |
 | `--rec-batch` | 6 | recognition batch size; `1` avoids session re-allocation on GPU |
 | `--rec-thresh` | 0.0 | drop lines with lower recognition score |
 
@@ -160,6 +179,11 @@ for (const auto& line : ocr.run(cv::imread("page.jpg")))
 
 ## How it maps to PaddleOCR
 
+* **Document orientation** (optional) – RGB, short side 256, centre crop 224,
+  ImageNet normalisation; predicted angle 90/180/270 → the image is rotated
+  counter-clockwise by that angle (as PaddleX does) before detection. Boxes are
+  mapped back, so results are always in the input image's coordinates and the
+  JSON records `doc_angle`.
 * **Detection** – BGR input, resized per `DetResizeForTest` to multiples of
   32, ImageNet mean/std normalisation, `[1,3,H,W]` → `[1,1,H,W]` probability
   map. `DBPostProcess`: threshold, contours, min-area boxes, fast box score,
@@ -167,13 +191,15 @@ for (const auto& line : ocr.run(cv::imread("page.jpg")))
   ordering, tiny-box filtering, reading-order sort.
 * **Crop** – `get_rotate_crop_image` (perspective warp, cubic, replicate
   border); crops with height/width ≥ 1.5 are rotated 90°.
+* **Text-line orientation** (optional) – each crop resized to 160×80, RGB,
+  ImageNet normalisation; crops classified as 180° are flipped before
+  recognition (`"flipped": true` in the JSON).
 * **Recognition** – height 48, width from the batch's max aspect ratio
   (≥ 320, ≤ 3200), `(x/255-0.5)/0.5`, zero right-padding, crops sorted by
   aspect ratio and batched. CTC greedy decoding with blank = 0; the space
   character is appended when the model's class count is dictionary + 2.
 
-Not included: the optional document-orientation / text-line-orientation
-classifiers and UVDoc unwarping of the full PaddleOCR pipeline.
+Not included: UVDoc document unwarping from the full PaddleOCR pipeline.
 
 ## License
 

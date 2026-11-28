@@ -44,3 +44,12 @@ for t in "${TIERS[@]}"; do
     echo "note: PyYAML not available; pass $rec/inference.yml directly as --dict"
   fi
 done
+
+# Orientation classifiers, if downloaded.
+for name in PP-LCNet_x1_0_doc_ori PP-LCNet_x1_0_textline_ori; do
+  d="${DIR}/${name}"
+  [[ -f "$d/inference.onnx" ]] || continue
+  echo "convert $d"
+  "$CONV" -f ONNX --modelFile "$d/inference.onnx" --MNNModel "$d/inference.mnn" \
+    --bizCode ppocr "${EXTRA[@]}"
+done

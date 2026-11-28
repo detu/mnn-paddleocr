@@ -28,6 +28,7 @@ struct OcrLine {
     float det_score = 0.f;
     std::string text;
     float rec_score = 0.f;
+    bool flipped = false;  // text-line classifier rotated this crop by 180 degrees
 };
 
 enum class Backend { CPU, CUDA, Vulkan, OpenCL };

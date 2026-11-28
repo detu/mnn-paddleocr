@@ -14,7 +14,7 @@ BACKEND="${2:-cpu}"
 
 # 1. Models (skipped if already present)
 scripts/download_models.sh medium models
-if [[ ! -f models/PP-OCRv6_medium_rec/inference.mnn ]]; then
+if [[ ! -f models/PP-OCRv6_medium_rec/inference.mnn || ! -f models/PP-LCNet_x1_0_textline_ori/inference.mnn ]]; then
   scripts/convert_to_mnn.sh medium models
 fi
 

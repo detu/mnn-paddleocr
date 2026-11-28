@@ -31,38 +31,71 @@ OcrPipeline::OcrPipeline(const std::string& det_model, const std::string& rec_mo
                          const PipelineOptions& opts)
     : opts_(opts),
       det_(std::make_unique<TextDetector>(det_model, rt, opts.det)),
-      rec_(std::make_unique<TextRecognizer>(rec_model, dict_path, rt, opts.rec)) {}
+      rec_(std::make_unique<TextRecognizer>(rec_model, dict_path, rt, opts.rec)) {
+    if (!opts.doc_ori_model.empty())
+        doc_ori_ = std::make_unique<DocOrientationClassifier>(opts.doc_ori_model, rt);
+    if (!opts.textline_ori_model.empty())
+        textline_ori_ = std::make_unique<TextlineOrientationClassifier>(opts.textline_ori_model, rt);
+}
 
 OcrPipeline::~OcrPipeline() = default;
 
-std::vector<OcrLine> OcrPipeline::run(const cv::Mat& bgr, Timing* timing) {
+std::vector<OcrLine> OcrPipeline::run(const cv::Mat& input, Timing* timing, int* doc_angle) {
     using clk = std::chrono::steady_clock;
     auto ms = [](clk::time_point a, clk::time_point b) {
         return std::chrono::duration<double, std::milli>(b - a).count();
     };
+    Timing t;
     auto t0 = clk::now();
-    std::vector<DetBox> boxes = det_->detect(bgr);
-    auto t1 = clk::now();
 
+    // 1. Whole-image orientation (optional): work on the upright image.
+    int angle = 0;
+    if (doc_ori_) angle = doc_ori_->classify(input).label;
+    const cv::Mat bgr = ori::rotate_upright(input, angle);
+    auto t1 = clk::now();
+    t.doc_ori_ms = ms(t0, t1);
+
+    // 2. Detection.
+    std::vector<DetBox> boxes = det_->detect(bgr);
+    auto t2 = clk::now();
+    t.det_ms = ms(t1, t2);
+
+    // 3. Rotate-crop each line.
     std::vector<cv::Mat> crops;
     crops.reserve(boxes.size());
     for (const auto& b : boxes) crops.push_back(crop_quad(bgr, b.points));
-    auto t2 = clk::now();
-
-    std::vector<RecResult> rec = rec_->recognize(crops);
     auto t3 = clk::now();
+    t.crop_ms = ms(t2, t3);
+
+    // 4. Per-line 0/180 orientation (optional).
+    std::vector<bool> flipped(crops.size(), false);
+    if (textline_ori_ && !crops.empty()) {
+        std::vector<ClsResult> cls = textline_ori_->classify(crops);
+        for (size_t i = 0; i < crops.size(); ++i) {
+            if (cls[i].label == 1 && cls[i].score >= opts_.textline_ori_thresh) {
+                cv::rotate(crops[i], crops[i], cv::ROTATE_180);
+                flipped[i] = true;
+            }
+        }
+    }
+    auto t4 = clk::now();
+    t.textline_ori_ms = ms(t3, t4);
+
+    // 5. Recognition.
+    std::vector<RecResult> rec = rec_->recognize(crops);
+    auto t5 = clk::now();
+    t.rec_ms = ms(t4, t5);
+    t.total_ms = ms(t0, t5);
 
     std::vector<OcrLine> lines;
     for (size_t i = 0; i < boxes.size(); ++i) {
         if (rec[i].score < opts_.rec_score_thresh || rec[i].text.empty()) continue;
-        lines.push_back({boxes[i].points, boxes[i].score, rec[i].text, rec[i].score});
+        OcrLine l{boxes[i].points, boxes[i].score, rec[i].text, rec[i].score, flipped[i]};
+        for (auto& p : l.points) p = ori::to_original(p, angle, input.cols, input.rows);
+        lines.push_back(l);
     }
-    if (timing) {
-        timing->det_ms = ms(t0, t1);
-        timing->crop_ms = ms(t1, t2);
-        timing->rec_ms = ms(t2, t3);
-        timing->total_ms = ms(t0, t3);
-    }
+    if (timing) *timing = t;
+    if (doc_angle) *doc_angle = angle;
     return lines;
 }
 
@@ -101,13 +134,16 @@ static std::string json_escape(const std::string& s) {
     return o;
 }
 
-std::string to_json(const std::string& image_path, const std::vector<OcrLine>& lines) {
+std::string to_json(const std::string& image_path, const std::vector<OcrLine>& lines,
+                    int doc_angle) {
     std::ostringstream o;
-    o << "{\n  \"input_path\": \"" << json_escape(image_path) << "\",\n  \"results\": [";
+    o << "{\n  \"input_path\": \"" << json_escape(image_path) << "\",\n  \"doc_angle\": "
+      << doc_angle << ",\n  \"results\": [";
     for (size_t i = 0; i < lines.size(); ++i) {
         const auto& l = lines[i];
         o << (i ? "," : "") << "\n    {\"text\": \"" << json_escape(l.text) << "\", \"score\": "
-          << l.rec_score << ", \"det_score\": " << l.det_score << ", \"box\": [";
+          << l.rec_score << ", \"det_score\": " << l.det_score
+          << ", \"flipped\": " << (l.flipped ? "true" : "false") << ", \"box\": [";
         for (int k = 0; k < 4; ++k)
             o << (k ? ", " : "") << "[" << cvRound(l.points[k].x) << ", " << cvRound(l.points[k].y) << "]";
         o << "]}";

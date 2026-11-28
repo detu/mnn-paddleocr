@@ -10,6 +10,7 @@
 #include <opencv2/imgproc.hpp>
 
 #include "ppocr/ocr_pipeline.h"
+#include "ppocr/orientation.h"
 #include "ppocr/text_detector.h"
 #include "ppocr/text_recognizer.h"
 
@@ -148,6 +149,38 @@ static void test_crop() {
     CHECK(c.cols == 80 && c.rows == 20);  // rotated
 }
 
+static void test_orientation() {
+    // A page photographed rotated 90 deg clockwise; doc_ori would report 90.
+    cv::Mat page(100, 200, CV_8UC3, cv::Scalar(0, 0, 0));
+    page.at<cv::Vec3b>(10, 150) = cv::Vec3b(255, 255, 255);  // marker at (x=150, y=10)
+    for (int angle : {90, 180, 270}) {
+        cv::Mat shot;  // what the camera saw
+        if (angle == 90) cv::rotate(page, shot, cv::ROTATE_90_CLOCKWISE);
+        if (angle == 180) cv::rotate(page, shot, cv::ROTATE_180);
+        if (angle == 270) cv::rotate(page, shot, cv::ROTATE_90_COUNTERCLOCKWISE);
+        cv::Mat up = ori::rotate_upright(shot, angle);
+        CHECK(up.size() == page.size());
+        CHECK(cv::norm(up, page, cv::NORM_INF) == 0);
+        // marker pixel centre in the upright image -> back into the shot
+        cv::Point2f o = ori::to_original({150.5f, 10.5f}, angle, shot.cols, shot.rows);
+        cv::Point po(static_cast<int>(o.x), static_cast<int>(o.y));
+        CHECK(po.x >= 0 && po.y >= 0 && po.x < shot.cols && po.y < shot.rows);
+        if (po.x >= 0 && po.y >= 0 && po.x < shot.cols && po.y < shot.rows)
+            CHECK(shot.at<cv::Vec3b>(po)[0] == 255);
+    }
+    CHECK(ori::rotate_upright(page, 0).data == page.data);
+
+    // Preprocessing: RGB order + ImageNet normalisation, fixed sizes.
+    cv::Mat red(30, 300, CV_8UC3, cv::Scalar(0, 0, 255));  // BGR red
+    std::vector<float> t(3 * 80 * 160);
+    ori::preprocess_textline(red, t.data());
+    CHECK(std::fabs(t[0] - (1.f - 0.485f) / 0.229f) < 1e-4f);              // R channel first
+    CHECK(std::fabs(t[80 * 160] - (0.f - 0.456f) / 0.224f) < 1e-4f);       // G
+    std::vector<float> d(3 * 224 * 224);
+    ori::preprocess_doc(red, d.data());  // short side 30 -> 256, width 2560, centre crop
+    CHECK(std::fabs(d[0] - (1.f - 0.485f) / 0.229f) < 1e-4f);
+}
+
 int main(int argc, char** argv) {
     test_resize();
     test_db_postprocess();
@@ -157,6 +190,7 @@ int main(int argc, char** argv) {
     if (argc > 2) test_yaml_vs_txt(argv[1], argv[2]);
     test_rec_resize();
     test_crop();
+    test_orientation();
     if (g_fail) {
         std::fprintf(stderr, "%d check(s) failed\n", g_fail);
         return 1;
