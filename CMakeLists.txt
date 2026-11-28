@@ -96,6 +96,9 @@ endif()
 add_executable(ppocr_cli apps/ppocr_cli.cpp)
 target_link_libraries(ppocr_cli PRIVATE ppocr)
 
+add_executable(ocr_image examples/ocr_image.cpp)
+target_link_libraries(ocr_image PRIVATE ppocr)
+
 if(PPOCR_BUILD_TESTS)
   enable_testing()
   add_executable(test_postprocess tests/test_postprocess.cpp)

@@ -32,6 +32,7 @@ src/text_detector.cpp    DetResizeForTest + NormalizeImage + DBPostProcess
 src/text_recognizer.cpp  RecResizeImg + CTCLabelDecode + YAML dictionary reader
 src/ocr_pipeline.cpp     det -> rotate-crop -> rec, JSON / visualization helpers
 apps/ppocr_cli.cpp       command-line demo
+examples/                ocr_image.cpp + sample.png + run_example.sh
 tests/                   model-free unit tests of the pre/post-processing
 scripts/                 download / convert / dictionary export
 third_party/MNN          MNN submodule
@@ -97,7 +98,28 @@ models/PP-OCRv6_medium_rec/dict.txt           # if PyYAML is installed
 `--dict` accepts either `dict.txt` or the rec `inference.yml` directly — the
 C++ side reads the `character_dict` list itself, so Python is optional.
 
-## Run
+## Example: OCR an image
+
+`examples/ocr_image.cpp` is a minimal, commented program using the library,
+and `examples/sample.png` is a small test image. One command downloads the
+medium models, converts them, builds and runs it:
+
+```bash
+examples/run_example.sh                                   # CPU, examples/sample.png
+examples/run_example.sh my_scan.jpg                       # your own image
+CMAKE_ARGS="-DPPOCR_USE_VULKAN=ON" examples/run_example.sh examples/sample.png vulkan
+```
+
+or, once the models are converted:
+
+```bash
+./build/ocr_image examples/sample.png models cpu
+```
+
+It prints each line in reading order (top-left corner, score, text) and writes
+`ocr_result.jpg` (boxes drawn) and `ocr_result.json`.
+
+## Run (CLI)
 
 ```bash
 ./build/ppocr_cli \
