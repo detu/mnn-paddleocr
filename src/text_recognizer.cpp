@@ -3,6 +3,7 @@
 #include "ppocr/text_recognizer.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <fstream>
@@ -217,7 +218,14 @@ TextRecognizer::TextRecognizer(const std::string& model_path, const std::string&
 
 TextRecognizer::~TextRecognizer() = default;
 
-std::vector<RecResult> TextRecognizer::recognize(const std::vector<cv::Mat>& crops) {
+std::vector<RecResult> TextRecognizer::recognize(const std::vector<cv::Mat>& crops,
+                                                 StageTiming* timing) {
+    using clk = std::chrono::steady_clock;
+    auto ms = [](clk::time_point a, clk::time_point b) {
+        return std::chrono::duration<double, std::milli>(b - a).count();
+    };
+    StageTiming st;
+    if (timing) *timing = st;
     const int n = static_cast<int>(crops.size());
     std::vector<RecResult> results(n);
     if (n == 0) return results;
@@ -239,13 +247,16 @@ std::vector<RecResult> TextRecognizer::recognize(const std::vector<cv::Mat>& cro
         int W = static_cast<int>(H * max_ratio);
         W = std::min(W, opts_.max_width);
 
+        auto tp0 = clk::now();
         const int b = end - beg;
         const size_t per = static_cast<size_t>(3) * H * W;
         std::vector<float> input(per * b);
         for (int i = 0; i < b; ++i) rec::resize_norm(crops[order[beg + i]], H, W, input.data() + per * i);
 
+        auto tp1 = clk::now();
         std::vector<int> oshape;
         std::vector<float> out = runner_->run(input, {b, 3, H, W}, oshape);
+        auto tp2 = clk::now();
         // Expected [N, T, C]; tolerate a leading singleton dim.
         while (oshape.size() > 3 && oshape[0] == 1) oshape.erase(oshape.begin());
         if (oshape.size() != 3 || oshape[0] != b)
@@ -268,7 +279,12 @@ std::vector<RecResult> TextRecognizer::recognize(const std::vector<cv::Mat>& cro
             }
             results[order[beg + i]] = rec::ctc_decode(p, T, C, dict_);
         }
+        auto tp3 = clk::now();
+        st.pre_ms += ms(tp0, tp1);
+        st.infer_ms += ms(tp1, tp2);
+        st.post_ms += ms(tp2, tp3);
     }
+    if (timing) *timing = st;
     return results;
 }
 

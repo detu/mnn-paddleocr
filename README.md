@@ -148,8 +148,28 @@ check (the example uses `--sharpen auto` behaviour).
   --backend vulkan --repeat 10
 ```
 
-stdout gets one line per text box (`index<TAB>score<TAB>text`), stderr the
-per-stage timings (the first of `--repeat` runs is treated as warm-up).
+stdout gets one line per text box (`index<TAB>score<TAB>text`). stderr gets
+the model-loading time and a per-step timing breakdown; with `--repeat N` the
+first run is a warm-up and the rest are averaged:
+
+```
+timing (mean of 9 runs after 1 warm-up, vulkan):
+  doc_ori              2.10 ms   page orientation
+  enhance              0.40 ms   blur score / upscale / sharpen
+  det                 21.30 ms
+    preprocess         3.20 ms   resize + normalize
+    inference         16.90 ms   MNN, incl. host<->device copies
+    postprocess        1.20 ms   DB boxes
+  crop                 1.10 ms   rotate-crop lines
+  textline_ori         1.80 ms   line 0/180
+  rec                 12.40 ms
+    preprocess         1.00 ms   resize + pad + batch
+    inference         11.20 ms   MNN, incl. host<->device copies
+    postprocess        0.20 ms   CTC decode
+  total               39.10 ms
+```
+(illustrative numbers). The same breakdown is available in code as
+`ppocr::Timing` (filled by `OcrPipeline::run`) and `ppocr::format_timing()`.
 
 Useful options (`--help` for all):
 

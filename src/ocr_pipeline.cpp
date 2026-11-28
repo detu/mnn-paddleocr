@@ -3,6 +3,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <iomanip>
 #include <sstream>
 
 #include <opencv2/imgproc.hpp>
@@ -46,6 +47,8 @@ std::vector<OcrLine> OcrPipeline::run(const cv::Mat& input, Timing* timing, RunI
         return std::chrono::duration<double, std::milli>(b - a).count();
     };
     Timing t;
+    t.doc_ori_enabled = static_cast<bool>(doc_ori_);
+    t.textline_ori_enabled = static_cast<bool>(textline_ori_);
     auto t0 = clk::now();
 
     // 1. Whole-image orientation (optional): work on the upright image.
@@ -69,9 +72,8 @@ std::vector<OcrLine> OcrPipeline::run(const cv::Mat& input, Timing* timing, RunI
     t.enhance_ms = ms(t1, t1b);
 
     // 2. Detection.
-    std::vector<DetBox> boxes = det_->detect(bgr);
+    std::vector<DetBox> boxes = det_->detect(bgr, &t.det);
     auto t2 = clk::now();
-    t.det_ms = ms(t1b, t2);
 
     // 3. Rotate-crop each line.
     std::vector<cv::Mat> crops;
@@ -95,9 +97,8 @@ std::vector<OcrLine> OcrPipeline::run(const cv::Mat& input, Timing* timing, RunI
     t.textline_ori_ms = ms(t3, t4);
 
     // 5. Recognition.
-    std::vector<RecResult> rec = rec_->recognize(crops);
+    std::vector<RecResult> rec = rec_->recognize(crops, &t.rec);
     auto t5 = clk::now();
-    t.rec_ms = ms(t4, t5);
     t.total_ms = ms(t0, t5);
 
     std::vector<OcrLine> lines;
@@ -113,6 +114,49 @@ std::vector<OcrLine> OcrPipeline::run(const cv::Mat& input, Timing* timing, RunI
     if (timing) *timing = t;
     if (info) *info = ri;
     return lines;
+}
+
+Timing& Timing::operator+=(const Timing& o) {
+    doc_ori_ms += o.doc_ori_ms;
+    enhance_ms += o.enhance_ms;
+    det.pre_ms += o.det.pre_ms; det.infer_ms += o.det.infer_ms; det.post_ms += o.det.post_ms;
+    crop_ms += o.crop_ms;
+    textline_ori_ms += o.textline_ori_ms;
+    rec.pre_ms += o.rec.pre_ms; rec.infer_ms += o.rec.infer_ms; rec.post_ms += o.rec.post_ms;
+    total_ms += o.total_ms;
+    doc_ori_enabled = doc_ori_enabled || o.doc_ori_enabled;
+    textline_ori_enabled = textline_ori_enabled || o.textline_ori_enabled;
+    return *this;
+}
+
+Timing& Timing::operator/=(double n) {
+    for (double* v : {&doc_ori_ms, &enhance_ms, &det.pre_ms, &det.infer_ms, &det.post_ms, &crop_ms,
+                      &textline_ori_ms, &rec.pre_ms, &rec.infer_ms, &rec.post_ms, &total_ms})
+        *v /= n;
+    return *this;
+}
+
+std::string format_timing(const Timing& t) {
+    std::ostringstream o;
+    o << std::fixed << std::setprecision(2);
+    auto row = [&](const char* name, double v, const char* note) {
+        o << "  " << std::left << std::setw(16) << name << std::right << std::setw(9) << v
+          << " ms" << (note[0] ? "   " : "") << note << "\n";
+    };
+    row("doc_ori", t.doc_ori_ms, t.doc_ori_enabled ? "page orientation" : "(disabled)");
+    row("enhance", t.enhance_ms, "blur score / upscale / sharpen");
+    row("det", t.det_ms(), "");
+    row("  preprocess", t.det.pre_ms, "resize + normalize");
+    row("  inference", t.det.infer_ms, "MNN, incl. host<->device copies");
+    row("  postprocess", t.det.post_ms, "DB boxes");
+    row("crop", t.crop_ms, "rotate-crop lines");
+    row("textline_ori", t.textline_ori_ms, t.textline_ori_enabled ? "line 0/180" : "(disabled)");
+    row("rec", t.rec_ms(), "");
+    row("  preprocess", t.rec.pre_ms, "resize + pad + batch");
+    row("  inference", t.rec.infer_ms, "MNN, incl. host<->device copies");
+    row("  postprocess", t.rec.post_ms, "CTC decode");
+    row("total", t.total_ms, "");
+    return o.str();
 }
 
 cv::Mat draw_results(const cv::Mat& bgr, const std::vector<OcrLine>& lines) {

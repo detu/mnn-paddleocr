@@ -60,7 +60,8 @@ public:
                    const RuntimeOptions& rt, const RecOptions& opts = {});
     ~TextRecognizer();
 
-    std::vector<RecResult> recognize(const std::vector<cv::Mat>& crops);
+    std::vector<RecResult> recognize(const std::vector<cv::Mat>& crops,
+                                     StageTiming* timing = nullptr);
 
     RecOptions& options() { return opts_; }
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Command-line demo: PP-OCRv6 detection + recognition with MNN.
+#include <chrono>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -87,22 +88,22 @@ int main(int argc, char** argv) {
         cv::Mat img = cv::imread(a["image"], cv::IMREAD_COLOR);
         if (img.empty()) { std::cerr << "cannot read image " << a["image"] << "\n"; return 1; }
 
+        auto load0 = std::chrono::steady_clock::now();
         ppocr::OcrPipeline ocr(a["det"], a["rec"], a["dict"], rt, po);
-        std::cerr << "backend: " << ppocr::backend_name(rt.backend) << "\n";
+        const double load_ms = std::chrono::duration<double, std::milli>(
+                                   std::chrono::steady_clock::now() - load0).count();
+        std::cerr << "backend: " << ppocr::backend_name(rt.backend) << ", models loaded in "
+                  << load_ms << " ms\n";
 
         std::vector<ppocr::OcrLine> lines;
         ppocr::Timing t, sum;
         ppocr::RunInfo info;
         for (int r = 0; r < repeat; ++r) {
             lines = ocr.run(img, &t, &info);
-            if (r > 0 || repeat == 1) {
-                sum.doc_ori_ms += t.doc_ori_ms; sum.enhance_ms += t.enhance_ms;
-                sum.det_ms += t.det_ms;
-                sum.crop_ms += t.crop_ms; sum.textline_ori_ms += t.textline_ori_ms;
-                sum.rec_ms += t.rec_ms; sum.total_ms += t.total_ms;
-            }
+            if (r > 0 || repeat == 1) sum += t;  // first of several runs = warm-up
         }
-        const int n = repeat > 1 ? repeat - 1 : 1;  // first run is warm-up
+        const int n = repeat > 1 ? repeat - 1 : 1;
+        sum /= n;
 
         if (!po.doc_ori_model.empty()) std::cerr << "document angle: " << info.doc_angle << "\n";
         std::cerr << "blur score: " << info.blur_score << (info.blurry ? " (BLURRY" : " (ok")
@@ -116,11 +117,11 @@ int main(int argc, char** argv) {
         for (size_t i = 0; i < lines.size(); ++i)
             std::cout << i << "\t" << lines[i].rec_score << "\t" << lines[i].text
                       << (lines[i].flipped ? "\t(flipped)" : "") << "\n";
-        std::cerr << "lines: " << lines.size() << "  doc_ori " << sum.doc_ori_ms / n
-                  << " ms, enhance " << sum.enhance_ms / n << " ms, det " << sum.det_ms / n << " ms, textline_ori "
-                  << sum.textline_ori_ms / n << " ms, crop "
-                  << sum.crop_ms / n << " ms, rec " << sum.rec_ms / n << " ms, total "
-                  << sum.total_ms / n << " ms\n";
+        std::cerr << "lines: " << lines.size() << "\ntiming ("
+                  << (repeat > 1 ? "mean of " + std::to_string(n) + " runs after 1 warm-up"
+                                 : std::string("single run, includes warm-up"))
+                  << ", " << ppocr::backend_name(rt.backend) << "):\n"
+                  << ppocr::format_timing(sum);
 
         if (a.count("json")) {
             std::ofstream(a["json"]) << ppocr::to_json(a["image"], lines, info);

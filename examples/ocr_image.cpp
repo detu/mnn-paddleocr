@@ -76,9 +76,9 @@ int main(int argc, char** argv) {
                       << cvRound(tl.y) << "]  " << std::fixed << std::setprecision(3)
                       << line.rec_score << "  " << line.text << (line.flipped ? "  [flipped]" : "") << "\n";
         }
-        std::cout << std::fixed << std::setprecision(1) << "det " << t.det_ms << " ms, rec " << t.rec_ms
-                  << " ms, total " << t.total_ms << " ms (" << ppocr::backend_name(rt.backend)
-                  << ", first run includes warm-up)\n";
+        std::cout << "Timing (" << ppocr::backend_name(rt.backend)
+                  << ", first run includes warm-up):\n"
+                  << ppocr::format_timing(t);
 
         cv::imwrite("ocr_result.jpg", ppocr::draw_results(image, lines));
         std::ofstream("ocr_result.json") << ppocr::to_json(image_path, lines, info);

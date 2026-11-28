@@ -54,7 +54,7 @@ public:
                  const DetOptions& opts = {});
     ~TextDetector();
 
-    std::vector<DetBox> detect(const cv::Mat& bgr);
+    std::vector<DetBox> detect(const cv::Mat& bgr, StageTiming* timing = nullptr);
 
     DetOptions& options() { return opts_; }
 

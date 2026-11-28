@@ -27,9 +27,25 @@ struct PipelineOptions {
     float textline_ori_thresh = 0.0f;  // flip a line only if P(180) >= this
 };
 
+// Wall-clock time of each pipeline step, in milliseconds, in execution order.
 struct Timing {
-    double doc_ori_ms = 0, enhance_ms = 0, det_ms = 0, crop_ms = 0, textline_ori_ms = 0, rec_ms = 0, total_ms = 0;
+    double doc_ori_ms = 0;       // page orientation + rotation (0 if disabled)
+    double enhance_ms = 0;       // blur score, upscale, sharpen
+    StageTiming det;             // detection: resize/normalize | MNN | DB post-process
+    double crop_ms = 0;          // rotate-crop of every line
+    double textline_ori_ms = 0;  // per-line 0/180 check (0 if disabled)
+    StageTiming rec;             // recognition: resize/pad/batch | MNN | CTC decode
+    double total_ms = 0;
+    bool doc_ori_enabled = false, textline_ori_enabled = false;
+
+    double det_ms() const { return det.total(); }
+    double rec_ms() const { return rec.total(); }
+    Timing& operator+=(const Timing& o);
+    Timing& operator/=(double n);
 };
+
+// Multi-line, aligned breakdown of a Timing (for logs / the demo apps).
+std::string format_timing(const Timing& t);
 
 // Per-image facts reported alongside the OCR lines.
 struct RunInfo {

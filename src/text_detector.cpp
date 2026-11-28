@@ -4,6 +4,7 @@
 #include "ppocr/text_detector.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <stdexcept>
 
@@ -210,20 +211,31 @@ TextDetector::TextDetector(const std::string& model_path, const RuntimeOptions& 
 
 TextDetector::~TextDetector() = default;
 
-std::vector<DetBox> TextDetector::detect(const cv::Mat& bgr) {
+std::vector<DetBox> TextDetector::detect(const cv::Mat& bgr, StageTiming* timing) {
+    using clk = std::chrono::steady_clock;
+    auto ms = [](clk::time_point a, clk::time_point b) {
+        return std::chrono::duration<double, std::milli>(b - a).count();
+    };
     if (bgr.empty() || bgr.type() != CV_8UC3)
         throw std::invalid_argument("TextDetector expects a non-empty 8-bit BGR image");
+    auto t0 = clk::now();
     cv::Size target = det::compute_resize(bgr.rows, bgr.cols, opts_);
     std::vector<float> input = det::preprocess(bgr, target);
+    auto t1 = clk::now();
 
     std::vector<int> oshape;
     std::vector<float> out = runner_->run(input, {1, 3, target.height, target.width}, oshape);
+    auto t2 = clk::now();
+
     if (oshape.size() < 2) throw std::runtime_error("unexpected det output rank");
     const int oh = oshape[oshape.size() - 2];
     const int ow = oshape[oshape.size() - 1];
     // Output is [1, 1, H, W]; take the first channel.
     cv::Mat prob(oh, ow, CV_32FC1, out.data());
-    return det::postprocess(prob, bgr.cols, bgr.rows, opts_);
+    std::vector<DetBox> boxes = det::postprocess(prob, bgr.cols, bgr.rows, opts_);
+    auto t3 = clk::now();
+    if (timing) *timing = {ms(t0, t1), ms(t1, t2), ms(t2, t3)};
+    return boxes;
 }
 
 }  // namespace ppocr

@@ -31,6 +31,13 @@ struct OcrLine {
     bool flipped = false;  // text-line classifier rotated this crop by 180 degrees
 };
 
+// Split of one model stage into pre-processing, MNN inference (including
+// host<->device copies) and post-processing, in milliseconds.
+struct StageTiming {
+    double pre_ms = 0, infer_ms = 0, post_ms = 0;
+    double total() const { return pre_ms + infer_ms + post_ms; }
+};
+
 enum class Backend { CPU, CUDA, Vulkan, OpenCL };
 
 enum class Precision { Normal, High, Low };
