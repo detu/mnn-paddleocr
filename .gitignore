@@ -1,0 +1,9 @@
+build*/
+models/
+*.mnn
+*.onnx
+out*.json
+out*.jpg
+.vscode/
+.idea/
+__pycache__/
