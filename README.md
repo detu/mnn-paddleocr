@@ -14,6 +14,12 @@ Models come from the official
 | small  | `PaddlePaddle/PP-OCRv6_small_det_onnx`  | `PaddlePaddle/PP-OCRv6_small_rec_onnx`  |
 | medium | `PaddlePaddle/PP-OCRv6_medium_det_onnx` | `PaddlePaddle/PP-OCRv6_medium_rec_onnx` |
 
+**Default: medium** — the largest and most accurate PP-OCRv6 tier (there is
+no "large"/"server" tier in v6). `tiny` and `small` work with the same code
+and the same pre/post-processing settings if you need more speed.
+Medium is markedly heavier on CPU; prefer a GPU backend, or run the detector
+with `--limit-type max --limit-side 960` on large photos.
+
 Each repo holds `inference.onnx` and `inference.yml` (pre/post-processing
 config; the recognizer's character dictionary is inside the rec `inference.yml`).
 
@@ -76,16 +82,16 @@ To use an MNN you already built and installed instead of the submodule:
 ## Get and convert the models
 
 ```bash
-scripts/download_models.sh small models       # tiny | small | medium | all
-scripts/convert_to_mnn.sh  small models       # add --fp16 to store weights as fp16
+scripts/download_models.sh medium models      # medium (default) | small | tiny | all
+scripts/convert_to_mnn.sh  medium models      # add --fp16 to store weights as fp16
 ```
 
 This produces
 
 ```
-models/PP-OCRv6_small_det/inference.mnn
-models/PP-OCRv6_small_rec/inference.mnn
-models/PP-OCRv6_small_rec/dict.txt           # if PyYAML is installed
+models/PP-OCRv6_medium_det/inference.mnn
+models/PP-OCRv6_medium_rec/inference.mnn
+models/PP-OCRv6_medium_rec/dict.txt           # if PyYAML is installed
 ```
 
 `--dict` accepts either `dict.txt` or the rec `inference.yml` directly — the
@@ -95,9 +101,9 @@ C++ side reads the `character_dict` list itself, so Python is optional.
 
 ```bash
 ./build/ppocr_cli \
-  --det  models/PP-OCRv6_small_det/inference.mnn \
-  --rec  models/PP-OCRv6_small_rec/inference.mnn \
-  --dict models/PP-OCRv6_small_rec/inference.yml \
+  --det  models/PP-OCRv6_medium_det/inference.mnn \
+  --rec  models/PP-OCRv6_medium_rec/inference.mnn \
+  --dict models/PP-OCRv6_medium_rec/inference.yml \
   --image demo.jpg --json out.json --vis out.jpg \
   --backend vulkan --repeat 10
 ```

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Convert the downloaded PP-OCRv6 ONNX models to MNN and export the
 # recognition dictionary.
-#   usage: scripts/convert_to_mnn.sh [tiny|small|medium|all] [models_dir] [--fp16]
+#   usage: scripts/convert_to_mnn.sh [medium|small|tiny|all] [models_dir] [--fp16]   (default: medium)
 #
 # Needs an MNN converter on PATH:
 #   * `MNNConvert` from an MNN build with -DMNN_BUILD_CONVERTER=ON
@@ -10,7 +10,7 @@
 # Override with MNNCONVERT=/path/to/MNNConvert.
 set -euo pipefail
 
-TIER="${1:-small}"
+TIER="${1:-medium}"
 DIR="${2:-models}"
 EXTRA=()
 [[ "${3:-}" == "--fp16" ]] && EXTRA+=(--fp16)

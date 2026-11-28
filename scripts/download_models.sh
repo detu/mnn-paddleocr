@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Download the PP-OCRv6 ONNX models from Hugging Face.
-#   usage: scripts/download_models.sh [tiny|small|medium|all] [out_dir]
+#   usage: scripts/download_models.sh [medium|small|tiny|all] [out_dir]   (default: medium)
 # Files land in <out_dir>/PP-OCRv6_<tier>_{det,rec}/{inference.onnx,inference.yml}
 set -euo pipefail
 
-TIER="${1:-small}"
+TIER="${1:-medium}"
 OUT="${2:-models}"
 HF="${HF_ENDPOINT:-https://huggingface.co}"
 
