@@ -40,7 +40,7 @@ OcrPipeline::OcrPipeline(const std::string& det_model, const std::string& rec_mo
 
 OcrPipeline::~OcrPipeline() = default;
 
-std::vector<OcrLine> OcrPipeline::run(const cv::Mat& input, Timing* timing, int* doc_angle) {
+std::vector<OcrLine> OcrPipeline::run(const cv::Mat& input, Timing* timing, RunInfo* info) {
     using clk = std::chrono::steady_clock;
     auto ms = [](clk::time_point a, clk::time_point b) {
         return std::chrono::duration<double, std::milli>(b - a).count();
@@ -51,14 +51,27 @@ std::vector<OcrLine> OcrPipeline::run(const cv::Mat& input, Timing* timing, int*
     // 1. Whole-image orientation (optional): work on the upright image.
     int angle = 0;
     if (doc_ori_) angle = doc_ori_->classify(input).label;
-    const cv::Mat bgr = ori::rotate_upright(input, angle);
+    const cv::Mat upright = ori::rotate_upright(input, angle);
     auto t1 = clk::now();
     t.doc_ori_ms = ms(t0, t1);
+
+    // 1b. Blur check and optional enhancement (upscale, then sharpen).
+    const EnhanceOptions& eo = opts_.enhance;
+    RunInfo ri;
+    ri.doc_angle = angle;
+    ri.blur_score = enhance::blur_score(upright);
+    ri.blurry = ri.blur_score < eo.blur_thresh;
+    ri.upscale = std::max(1.0, eo.upscale);
+    cv::Mat bgr = enhance::upscale(upright, ri.upscale);
+    ri.sharpened = eo.sharpen == SharpenMode::On || (eo.sharpen == SharpenMode::Auto && ri.blurry);
+    if (ri.sharpened) bgr = enhance::unsharp(bgr, eo.sharpen_amount, eo.sharpen_sigma);
+    auto t1b = clk::now();
+    t.enhance_ms = ms(t1, t1b);
 
     // 2. Detection.
     std::vector<DetBox> boxes = det_->detect(bgr);
     auto t2 = clk::now();
-    t.det_ms = ms(t1, t2);
+    t.det_ms = ms(t1b, t2);
 
     // 3. Rotate-crop each line.
     std::vector<cv::Mat> crops;
@@ -91,11 +104,14 @@ std::vector<OcrLine> OcrPipeline::run(const cv::Mat& input, Timing* timing, int*
     for (size_t i = 0; i < boxes.size(); ++i) {
         if (rec[i].score < opts_.rec_score_thresh || rec[i].text.empty()) continue;
         OcrLine l{boxes[i].points, boxes[i].score, rec[i].text, rec[i].score, flipped[i]};
-        for (auto& p : l.points) p = ori::to_original(p, angle, input.cols, input.rows);
+        for (auto& p : l.points) {
+            p *= static_cast<float>(1.0 / ri.upscale);  // undo upscale
+            p = ori::to_original(p, angle, input.cols, input.rows);
+        }
         lines.push_back(l);
     }
     if (timing) *timing = t;
-    if (doc_angle) *doc_angle = angle;
+    if (info) *info = ri;
     return lines;
 }
 
@@ -135,10 +151,13 @@ static std::string json_escape(const std::string& s) {
 }
 
 std::string to_json(const std::string& image_path, const std::vector<OcrLine>& lines,
-                    int doc_angle) {
+                    const RunInfo& info) {
     std::ostringstream o;
     o << "{\n  \"input_path\": \"" << json_escape(image_path) << "\",\n  \"doc_angle\": "
-      << doc_angle << ",\n  \"results\": [";
+      << info.doc_angle << ",\n  \"blur_score\": " << info.blur_score
+      << ",\n  \"blurry\": " << (info.blurry ? "true" : "false")
+      << ",\n  \"sharpened\": " << (info.sharpened ? "true" : "false")
+      << ",\n  \"upscale\": " << info.upscale << ",\n  \"results\": [";
     for (size_t i = 0; i < lines.size(); ++i) {
         const auto& l = lines[i];
         o << (i ? "," : "") << "\n    {\"text\": \"" << json_escape(l.text) << "\", \"score\": "

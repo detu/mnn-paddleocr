@@ -10,6 +10,7 @@
 #include <opencv2/imgproc.hpp>
 
 #include "ppocr/ocr_pipeline.h"
+#include "ppocr/enhance.h"
 #include "ppocr/orientation.h"
 #include "ppocr/text_detector.h"
 #include "ppocr/text_recognizer.h"
@@ -181,6 +182,40 @@ static void test_orientation() {
     CHECK(std::fabs(d[0] - (1.f - 0.485f) / 0.229f) < 1e-4f);
 }
 
+static void test_enhance() {
+    // Synthetic "text": thin dark strokes on white.
+    cv::Mat img(200, 400, CV_8UC3, cv::Scalar(255, 255, 255));
+    for (int i = 0; i < 12; ++i)
+        cv::putText(img, "Ab12", {10 + (i % 4) * 95, 40 + (i / 4) * 60}, cv::FONT_HERSHEY_SIMPLEX,
+                    1.0, cv::Scalar(0, 0, 0), 2);
+    cv::Mat soft;
+    cv::GaussianBlur(img, soft, cv::Size(0, 0), 2.0);
+    const double s_sharp = enhance::blur_score(img), s_soft = enhance::blur_score(soft);
+    std::printf("blur score sharp %.1f, blurred %.1f\n", s_sharp, s_soft);
+    CHECK(s_sharp > 100.0);
+    CHECK(s_soft < 100.0);
+    CHECK(s_sharp > 5 * s_soft);
+
+    // Score is computed at a fixed working size: a 4x larger copy scores similarly.
+    cv::Mat big;
+    cv::resize(img, big, cv::Size(), 4.0, 4.0, cv::INTER_CUBIC);
+    CHECK(enhance::blur_score(big) > 100.0);
+
+    // Unsharp mask makes the blurred image measurably sharper; amount 0 is a no-op.
+    cv::Mat us = enhance::unsharp(soft, 1.5, 2.0);
+    CHECK(enhance::blur_score(us) > 2 * s_soft);
+    CHECK(enhance::unsharp(soft, 0.0, 1.0).data == soft.data);
+
+    cv::Mat up = enhance::upscale(img, 2.0);
+    CHECK(up.cols == 800 && up.rows == 400);
+    CHECK(enhance::upscale(img, 1.0).data == img.data);
+
+    CHECK(parse_sharpen("auto") == SharpenMode::Auto);
+    bool threw = false;
+    try { parse_sharpen("maybe"); } catch (...) { threw = true; }
+    CHECK(threw);
+}
+
 int main(int argc, char** argv) {
     test_resize();
     test_db_postprocess();
@@ -191,6 +226,7 @@ int main(int argc, char** argv) {
     test_rec_resize();
     test_crop();
     test_orientation();
+    test_enhance();
     if (g_fail) {
         std::fprintf(stderr, "%d check(s) failed\n", g_fail);
         return 1;

@@ -51,18 +51,25 @@ int main(int argc, char** argv) {
         opts.rec_score_thresh = 0.5f;    // drop low-confidence lines
         if (exists(doc_ori)) opts.doc_ori_model = doc_ori;     // fixes 90/180/270 pages
         if (exists(line_ori)) opts.textline_ori_model = line_ori;  // fixes upside-down lines
+        // Blurry photos: sharpen only when the blur score is below the threshold.
+        opts.enhance.sharpen = ppocr::SharpenMode::Auto;
+        opts.enhance.blur_thresh = 100.0;
+        // opts.enhance.upscale = 2.0;   // uncomment for small, soft text
 
         ppocr::OcrPipeline ocr(det, rec, dict, rt, opts);
 
         // 3. Run OCR. Lines come back in reading order.
         ppocr::Timing t;
-        int doc_angle = 0;
-        std::vector<ppocr::OcrLine> lines = ocr.run(image, &t, &doc_angle);
+        ppocr::RunInfo info;
+        std::vector<ppocr::OcrLine> lines = ocr.run(image, &t, &info);
 
         // 4. Use the results.
         std::cout << "Found " << lines.size() << " text lines in " << image_path;
-        if (!opts.doc_ori_model.empty()) std::cout << " (page rotated " << doc_angle << " deg)";
+        if (!opts.doc_ori_model.empty()) std::cout << " (page rotated " << info.doc_angle << " deg)";
         std::cout << ":\n";
+        std::cout << "  blur score " << std::fixed << std::setprecision(1) << info.blur_score
+                  << (info.blurry ? " -> blurry" : " -> sharp enough")
+                  << (info.sharpened ? ", sharpened before OCR" : "") << "\n";
         for (const auto& line : lines) {
             const auto& tl = line.points[0];
             std::cout << "  [" << std::setw(4) << cvRound(tl.x) << "," << std::setw(4)
@@ -74,7 +81,7 @@ int main(int argc, char** argv) {
                   << ", first run includes warm-up)\n";
 
         cv::imwrite("ocr_result.jpg", ppocr::draw_results(image, lines));
-        std::ofstream("ocr_result.json") << ppocr::to_json(image_path, lines, doc_angle);
+        std::ofstream("ocr_result.json") << ppocr::to_json(image_path, lines, info);
         std::cout << "wrote ocr_result.jpg and ocr_result.json\n";
     } catch (const std::exception& e) {
         std::cerr << "error: " << e.what() << "\n";

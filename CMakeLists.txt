@@ -86,6 +86,7 @@ add_library(ppocr
   src/text_detector.cpp
   src/text_recognizer.cpp
   src/orientation.cpp
+  src/enhance.cpp
   src/ocr_pipeline.cpp)
 target_include_directories(ppocr PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(ppocr PUBLIC mnn_dep ${OpenCV_LIBS})

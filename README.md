@@ -37,8 +37,9 @@ include/ppocr/      public headers
 src/mnn_runner.cpp       MNN Interpreter/Session wrapper (dynamic shapes, backend select)
 src/text_detector.cpp    DetResizeForTest + NormalizeImage + DBPostProcess
 src/text_recognizer.cpp  RecResizeImg + CTCLabelDecode + YAML dictionary reader
+src/enhance.cpp          blur score, unsharp mask, upscale
 src/orientation.cpp      doc (0/90/180/270) and text-line (0/180) classifiers
-src/ocr_pipeline.cpp     [doc ori] -> det -> rotate-crop -> [line ori] -> rec, JSON / visualization helpers
+src/ocr_pipeline.cpp     [doc ori] -> [enhance] -> det -> rotate-crop -> [line ori] -> rec, JSON / visualization helpers
 apps/ppocr_cli.cpp       command-line demo
 examples/                ocr_image.cpp, sample images, run_example.sh
 tests/                   model-free unit tests of the pre/post-processing
@@ -131,7 +132,8 @@ It prints each line in reading order (top-left corner, score, text) and writes
 `ocr_result.jpg` (boxes drawn) and `ocr_result.json`. The orientation
 classifiers are used automatically when their `.mnn` files exist; try
 `examples/sample_rotated.png` (the sample turned 90° clockwise) to see the
-page-orientation step at work.
+page-orientation step at work, and `examples/sample_blurry.jpg` for the blur
+check (the example uses `--sharpen auto` behaviour).
 
 ## Run (CLI)
 
@@ -162,6 +164,10 @@ Useful options (`--help` for all):
 | `--doc-ori` | – | enable whole-image 0/90/180/270° correction |
 | `--textline-ori` | – | enable per-line 180° correction |
 | `--textline-thresh` | 0.0 | flip a line only if P(180°) ≥ this (PaddleX flips on argmax) |
+| `--sharpen` | `off` | `on`, or `auto` = sharpen only when the image is blurry |
+| `--sharpen-amount` / `--sharpen-sigma` | 1.0 / 1.0 | unsharp-mask strength and radius |
+| `--upscale` | 1 | enlarge before detection (e.g. `2`) for small, soft text |
+| `--blur-thresh` | 100 | blur score below this counts as blurry |
 | `--rec-batch` | 6 | recognition batch size; `1` avoids session re-allocation on GPU |
 | `--rec-thresh` | 0.0 | drop lines with lower recognition score |
 
@@ -177,8 +183,38 @@ for (const auto& line : ocr.run(cv::imread("page.jpg")))
     std::cout << line.text << " (" << line.rec_score << ")\n";
 ```
 
+## Blurry or low-resolution images
+
+Every run computes a **blur score** (variance of the Laplacian at a fixed
+working size; higher = sharper) and reports it on stderr and in the JSON
+(`blur_score`, `blurry`, `sharpened`, `upscale`). Below `--blur-thresh`
+(default 100) the CLI warns that the image looks blurry.
+
+Two optional fixes, applied after orientation correction and before detection
+(boxes are still reported in input-image coordinates):
+
+* `--sharpen auto` – unsharp mask, only on images that score as blurry
+  (`on` = always). Helps soft focus and mild shake; amplifies noise.
+* `--upscale 2` – bicubic enlargement, so small blurred characters cover more
+  pixels for both detector and recognizer. Costs ~4× detection time.
+
+For hard cases also lower the detection thresholds
+(`--det-thresh 0.15 --box-thresh 0.3`) and drop guesses with `--rec-thresh 0.5`.
+
+```bash
+./build/ppocr_cli --det ... --rec ... --dict ... --image examples/sample_blurry.jpg \
+  --sharpen auto --upscale 2 --det-thresh 0.15 --box-thresh 0.3
+```
+
+Reference scores: `examples/sample.png` ≈ 1270, `examples/sample_blurry.jpg`
+≈ 32. The score depends on content: pages with little text score low even
+when sharp, and horizontal motion blur keeps vertical edges, so it can pass as
+sharp. Calibrate `--blur-thresh` on your own images.
+
 ## How it maps to PaddleOCR
 
+* **Enhancement** (optional, not part of PaddleOCR) – blur score, bicubic
+  upscale, unsharp mask; see above.
 * **Document orientation** (optional) – RGB, short side 256, centre crop 224,
   ImageNet normalisation; predicted angle 90/180/270 → the image is rotated
   counter-clockwise by that angle (as PaddleX does) before detection. Boxes are

@@ -7,6 +7,7 @@
 
 #include <opencv2/core.hpp>
 
+#include "ppocr/enhance.h"
 #include "ppocr/orientation.h"
 #include "ppocr/text_detector.h"
 #include "ppocr/text_recognizer.h"
@@ -17,6 +18,7 @@ namespace ppocr {
 struct PipelineOptions {
     DetOptions det;
     RecOptions rec;
+    EnhanceOptions enhance;  // blur score, sharpening, upscaling (all optional)
     float rec_score_thresh = 0.0f;  // PaddleOCR 3.x default text_rec_score_thresh
 
     // Optional orientation models (empty path = disabled).
@@ -26,7 +28,16 @@ struct PipelineOptions {
 };
 
 struct Timing {
-    double doc_ori_ms = 0, det_ms = 0, crop_ms = 0, textline_ori_ms = 0, rec_ms = 0, total_ms = 0;
+    double doc_ori_ms = 0, enhance_ms = 0, det_ms = 0, crop_ms = 0, textline_ori_ms = 0, rec_ms = 0, total_ms = 0;
+};
+
+// Per-image facts reported alongside the OCR lines.
+struct RunInfo {
+    int doc_angle = 0;         // from the document-orientation model (0 if disabled)
+    double blur_score = 0.0;   // enhance::blur_score of the upright input
+    bool blurry = false;       // blur_score < EnhanceOptions::blur_thresh
+    bool sharpened = false;    // unsharp mask was applied
+    double upscale = 1.0;      // factor applied before detection
 };
 
 // Rotate-crop a quadrilateral to an upright patch (get_rotate_crop_image).
@@ -39,10 +50,10 @@ public:
                 const PipelineOptions& opts = {});
     ~OcrPipeline();
 
-    // Boxes are returned in the coordinates of the input image, even when the
-    // document-orientation model rotated it; `doc_angle` receives that angle.
+    // Boxes are returned in the coordinates of the input image, even when it
+    // was rotated (document orientation) or upscaled internally.
     std::vector<OcrLine> run(const cv::Mat& bgr, Timing* timing = nullptr,
-                             int* doc_angle = nullptr);
+                             RunInfo* info = nullptr);
 
 private:
     PipelineOptions opts_;
@@ -55,6 +66,6 @@ private:
 // Helpers for the demo app.
 cv::Mat draw_results(const cv::Mat& bgr, const std::vector<OcrLine>& lines);
 std::string to_json(const std::string& image_path, const std::vector<OcrLine>& lines,
-                    int doc_angle = 0);
+                    const RunInfo& info = {});
 
 }  // namespace ppocr
